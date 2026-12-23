@@ -49,6 +49,41 @@ function kerr_radius((_,x,y,z), a)
     return sqrt((d + sqrt(d^2 + 4*a^2*z^2))/2)
 end
 
+"""Reissner–Nordström in ingoing Cartesian Kerr–Schild coordinates (G=c=1)."""
+function reissner_nordstrom_cart(position; mass, charge)
+    _, x, y, z = position
+    r = hypot(x, y, z)
+    l = SA[1, x/r, y/r, z/r]
+    return minkowski_cart(position) + (2mass/r - (charge/r)^2) * l * l'
+end
+
+"""Equal-mass Majumdar–Papapetrou black holes on the y axis; mass is per hole."""
+function binary_distances((_, x, y, z), separation)
+    return hypot(x, y - separation/2, z), hypot(x, y + separation/2, z)
+end
+
+function majumdar_papapetrou_cart(position; mass, separation)
+    r1, r2 = binary_distances(position, separation)
+    u = 1 + mass/r1 + mass/r2
+    return SA[-1/u^2 0 0 0; 0 u^2 0 0; 0 0 u^2 0; 0 0 0 u^2]
+end
+
+"""Transparent uniform-density star, matched to Schwarzschild at the areal radius."""
+function constant_density_star_cart((_, x, y, z); mass, radius)
+    spatial = SA[x,y,z]
+    r2 = dot(spatial, spatial)
+    # k = 2m(r)/r³ has a regular constant value throughout the interior.
+    inside = r2 <= radius^2
+    k = inside ? 2mass/radius^3 : 2mass/(r2*sqrt(r2))
+    f = 1 - k*r2
+    lapse = inside ? (3sqrt(1 - 2mass/radius) - sqrt(f))/2 : sqrt(f)
+    spatial_metric = SA[1 0 0; 0 1 0; 0 0 1] + (k/f) * spatial * spatial'
+    return SA[-lapse^2 0 0 0;
+              0 spatial_metric[1,1] spatial_metric[1,2] spatial_metric[1,3];
+              0 spatial_metric[2,1] spatial_metric[2,2] spatial_metric[2,3];
+              0 spatial_metric[3,1] spatial_metric[3,2] spatial_metric[3,3]]
+end
+
 """
 https://physics.stackexchange.com/a/568769
 

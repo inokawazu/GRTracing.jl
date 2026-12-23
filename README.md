@@ -27,10 +27,24 @@ grtrace --help
 ```
 
 The default render is a 64×64 view of an in-memory checkerboard in Minkowski
-space. Supply an equirectangular sky texture with `--background`. All four
+space. Supply an equirectangular sky texture with `--background`. All
 built-in metrics use Cartesian camera coordinates at time zero; `--direction`
 is a vector, not a look-at point. Schwarzschild and Kerr renders use a capture
 surface just outside the horizon.
+
+Three other named metrics use geometric units (`G=c=1`):
+
+```sh
+grtrace charged.png --metric reissner-nordstrom --mass 1 --charge 0.9
+grtrace binary.png --metric binary-black-hole --mass 1 --separation 6
+grtrace star.png --metric constant-density-star --mass 1 --radius 3
+```
+
+`reissner-nordstrom` is a charged, nonrotating black hole. `binary-black-hole`
+is the static Majumdar–Papapetrou solution: two extremally charged holes of
+equal mass, at `y = ±separation/2`. Each has its own capture region.
+`constant-density-star` matches the Schwarzschild interior and exterior at
+the specified areal radius. It is transparent, so rays can pass through its center.
 
 For a custom line element, list four coordinate names in chart order.
 Prefix a name with `d` for its differential. Coefficients support numbers,
