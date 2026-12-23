@@ -4,7 +4,62 @@ This is a julia package that renders spacetimes.
 It ought to work in arbitrary dimensions but I am first focusing on getting the package to
 work in spatial dimensions of 3D and 2D.
 
+## Command-line app
+
+With a Julia installation that supports `Pkg.Apps` (Julia 1.12 or newer),
+run this from the checkout:
+
+```sh
+julia --startup-file=no -e 'using Pkg; Pkg.Apps.develop(path=pwd())'
+export PATH="$HOME/.julia/bin:$PATH"
+```
+
+You can then run `grtrace` from any directory:
+
+```sh
+grtrace flat.png
+grtrace lensed.png --background sky.png --metric schwarzschild --rs 1 \
+    --position=-20,0,0 --direction=1,0,0 --size 256
+grtrace custom.png --metric='-dt^2 + dx^2 + dy^2 + dz^2' --coords=t,x,y,z
+grtrace spherical.png --chart spherical --coords=t,r,theta,phi \
+    --metric='-dt^2 + dr^2 + r^2*(dtheta^2 + sin(theta)^2*dphi^2)' --position=-20,2,1
+grtrace --help
+```
+
+The default render is a 64×64 view of an in-memory checkerboard in Minkowski
+space. Supply an equirectangular sky texture with `--background`. All four
+built-in metrics use Cartesian camera coordinates at time zero; `--direction`
+is a vector, not a look-at point. Schwarzschild and Kerr renders use a capture
+surface just outside the horizon.
+
+For a custom line element, list four coordinate names in chart order.
+Prefix a name with `d` for its differential. Coefficients support numbers,
+coordinates, `+ - * / ^`, and `sin`, `cos`, `sqrt`, `exp`, `log`. For example,
+`2*x*dt*dy` contributes `x` to both `g_ty` and `g_yt`. Quote the expression
+to keep the shell from expanding it. Camera position and direction are always
+Cartesian, including for spherical input (polar angle then azimuth, in radians).
+Custom metrics should be regular along the ray paths and approach flat space
+at the sampling sphere; no horizon is inferred from an expression. Spherical
+input is undefined on its polar axis and at the origin.
+
 # Example
+
+`render_sky` samples the background when a ray crosses `escape_radius`
+outward (default: camera distance from the origin plus 100 coordinate units).
+Choose a radius where your metric is sufficiently close to flat, and a
+`time_final` long enough to reach it. For a black hole, pass a capture
+surface appropriate to its coordinate chart:
+
+```julia
+using GRTracing, StaticArrays, LinearAlgebra
+metric(x) = GRTracing.schwarzschild_metric_iso_cart(x; rs=1.0)
+camera = GRTracing.LagrangianRender(metric, SA[1.,0.,0.], SA[-20.,0.,0.])
+surface(x) = norm(x[SA[2,3,4]]) - 1.001  # just outside R=1 in this chart
+image = GRTracing.render_sky(camera, 64; escape_radius=100., capture_surface=surface)
+```
+
+Captured and incomplete rays both render black. `GRTracing.trace_pixel`
+distinguishes `:captured`, `:incomplete`, and `:escaped` for individual pixels.
 
 Here are example renders of a unmoving black hole (Schwarzschild black hole), Unphysical "blob/soft" matter metric, and flat
 space (Minkowski).

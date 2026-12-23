@@ -56,27 +56,11 @@ function lagrangian_accel!(
     end
 
 
-    # foreach(
-    #     eachslice(accels, dims=2),
-    #     eachslice(lvivjs, dims=3),
-    #     eachslice(lvixjs, dims=3), 
-    #     eachslice(lxjs, dims=2), 
-    #     eachslice(velocities, dims=2)) do accel, lvivj, lvixj, lxj, velocity
-    #     # lvivj \ (-lvixj*velocity + lxj)
-    #     accel .= lxj
-    #     mul!(accel, lvixj, velocity, -1, 1)
-    #     ldiv!(Diagonal(lvivj), accel)
-    # end
-
-    # avs[end÷2+1:end, :] .= velocities
-    
-    # (stack∘Iterators.map)(eachslice(lvivjs, dims=3),
-    #     eachslice(lvixjs, dims=3), 
-    #     eachslice(lxjs, dims=2), 
-    #     eachslice(velocities, dims=2)) do lvivj, lvixj, lxj, velocity
-    #     lvivj \ (-lvixj*velocity + lxj)
-    # end
-
+    for j in axes(vps, 2)
+        @views accels[:, j] .= lvivjs[:, :, j] \ (lxjs[:, j] - lvixjs[:, :, j] * velocities[:, j])
+    end
+    @views avs[end÷2+1:end, :] .= velocities
+    return nothing
 end
 
 function lagrangian_accel(lagf::T, velocity::StaticVector{N, VT}, position::StaticVector{N}) where {T, N, VT}

@@ -154,11 +154,11 @@ function test_bulk_lag_render(view_size = 30)
     # @time render_pixels2headings(renderer, uvs)
 end
 
-function test_lag_metric_sky(view_size::Integer, mfunc, view_image_name; distance = 200)
+function test_lag_metric_sky(view_size::Integer, mfunc, view_image_name; distance = 200, kwargs...)
     sky_image = load_test_image("test_sky_1.png")
 
     mrend = LagrangianRender(mfunc, SA{Float64}[0,1,0], SA{Float64}[0, -distance, 0])
-    view_image = render_sky(mrend, view_size, sky_image=sky_image)
+    view_image = render_sky(mrend, view_size; sky_image, kwargs...)
     save("$view_image_name.png", view_image)
 
     @info "Finished $view_image_name at view size of $view_size."
@@ -173,9 +173,12 @@ function test_lag_render_sky(view_size::Integer; distance = 200)
               x -> kerr_metric_pseudo_cart(x; re = 1.0, a=0.5, c = 1.0)
              ]
 
+    # Isotropic Schwarzschild horizon at R=rs; extremal Kerr horizon at r=re/2.
+    surfaces = (x -> norm(x[SA[2,3,4]]) - 1.001, nothing, nothing,
+                x -> kerr_radius(x, 0.5) - 0.501)
     for (i, mfunc) in enumerate(mfuncs)
         mrend = LagrangianRender(mfunc, SA{Float64}[0,1,0], SA{Float64}[0, -distance, 0])
-        @time view_image = render_sky(mrend, view_size, sky_image=sky_image)
+        @time view_image = render_sky(mrend, view_size; sky_image, capture_surface=surfaces[i])
         save("test_view_image_$(i)_$(view_size).png", view_image)
         @info "Finished $i at view size of $view_size."
     end

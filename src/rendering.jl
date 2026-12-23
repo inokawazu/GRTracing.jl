@@ -18,102 +18,87 @@ function LagrangianRender(metf::Function, camera_direction, cam_position)
     return LagrangianRender(lagf, metf, cam_position, cam_matrix)
 end
 
-function trace_ode_termination_cb(vtcutoff=10e2)
-    let vtcutoff=vtcutoff
-        cb = (state,_,_) -> norm(state[1]) - vtcutoff
-        ContinuousCallback(cb, terminate!)
-    end
-end
+"""
+    trace_pixel(renderer, pixel; escape_radius, capture_surface=nothing, time_final=1000, ...)
 
-function render_pixel2heading(
+Trace to an origin-centered sky sphere outside the camera. `capture_surface(x)`
+is an optional signed function of spacetime position, positive outside the
+absorber. Place it outside any coordinate singularity. Returns `outcome`
+(`:escaped`, `:captured`, or `:incomplete`), final `position` and `heading`.
+An affine-time limit or solver failure is not evidence of escape.
+"""
+function trace_pixel(
         met_renderer::LagrangianRender, pixel_coord;
-        time_final = 1000
+        time_final = 1000, escape_radius = norm(met_renderer.position) + 100,
+        capture_surface = nothing, abstol = 1e-9, reltol = 1e-7
     )
 
     (;position, cam_matrix, lagf, metf) = met_renderer
 
     initial_heading = pixel_coord_to_heading(pixel_coord; cam_matrix=cam_matrix)
 
-    u0  = initial_ray_position(position)
+    escape_radius > norm(position) || throw(ArgumentError("escape_radius must enclose the camera"))
+    u0 = initial_ray_position(SVector{3}(position))
+    if !isnothing(capture_surface) && capture_surface(u0) <= 0
+        throw(ArgumentError("camera must be outside the capture surface"))
+    end
     du0 = initial_ray_velocity(vcat(0, initial_heading), SA[1.0, 0, 0, 0], metf(u0))
 
-    function ode_func(du, u, _, _)
-        lagrangian_accel(lagf, du, u)
+    function ode_func(state, _, _)
+        velocity, pos = state[SA[1,2,3,4]], state[SA[5,6,7,8]]
+        vcat(lagrangian_accel(lagf, velocity, pos), velocity)
     end
-    prob = SecondOrderODEProblem(ode_func, du0, u0, (zero(time_final), time_final))
-
-    # function hamil(du, u, _)
-    #     (lagf∘vcat)(du, u)
-    # end
-    # prob = HamiltonianProblem(hamil, du0, u0, (zero(time_final), time_final))
-
-    sol = solve(prob, DPRKN4(), save_on = false, callback=trace_ode_termination_cb())
-    return sol.u[end].x[1]
+    outcome = Ref(:incomplete)
+    function stop_with!(integrator, reason)
+        outcome[] = reason
+        terminate!(integrator)
+    end
+    escape = ContinuousCallback((s, _, _) -> norm(s[SA[6,7,8]]) - escape_radius,
+                                i -> stop_with!(i, :escaped), nothing)
+    callback = if isnothing(capture_surface)
+        escape
+    else
+        capture = ContinuousCallback((s, _, _) -> capture_surface(s[SA[5,6,7,8]]),
+                                     nothing, i -> stop_with!(i, :captured))
+        CallbackSet(escape, capture)
+    end
+    prob = ODEProblem(ode_func, vcat(du0, u0), (0.0, float(time_final)))
+    sol = solve(prob, Tsit5(); callback, abstol, reltol, save_everystep=false)
+    last_state = sol.u[end]
+    return (; outcome=outcome[], position=last_state[SA[5,6,7,8]], heading=last_state[SA[1,2,3,4]])
 end
 
 
-function render_sky(mrend::LagrangianRender, view_size::Integer; sky_image = load_test_image("test_sky_1.png"))
-    us = range(0.0, 1.0, length=view_size)
-    vs = range(0.0, 1.0, length=view_size)
+render_pixel2heading(renderer::LagrangianRender, pixel; kwargs...) =
+    trace_pixel(renderer, pixel; kwargs...).heading
 
-    out4vecs = ThreadsX.map(Iterators.product(us, vs)) do (u, v)
-        render_pixel2heading(mrend, (u, v))
-    end
+function render_sky(mrend::LagrangianRender, view_size::Integer; sky_image = load_test_image("test_sky_1.png"), kwargs...)
+    us = view_size == 1 ? (0.5:1.0:0.5) : range(0.0, 1.0, length=view_size)
+    vs = us
 
     black = zero(eltype(sky_image))
 
-    map(out4vecs) do out4vec
-        if norm(out4vec[1]) > 100
+    ThreadsX.map(Iterators.product(vs, us)) do (v, u)
+        ray = trace_pixel(mrend, (u, v); kwargs...)
+        if ray.outcome != :escaped
             return black
         end
 
-        (u, v) = (sphere_to_uv∘cart_to_sphere)(out4vec[2:end])
+        (u, v) = (sphere_to_uv∘cart_to_sphere)(ray.heading[2:end])
         
-        i = clamp(ceil(Int, v * size(sky_image, 1)), 1, size(sky_image, 1))
-        j = clamp(ceil(Int, u * size(sky_image, 2)), 1, size(sky_image, 2))
+        i = min(floor(Int, v * size(sky_image, 1)) + 1, size(sky_image, 1))
+        j = min(floor(Int, u * size(sky_image, 2)) + 1, size(sky_image, 2))
         sky_image[i, j]
     end
 end
 
-# TODO: WORKS but needs organization of output
 function render_pixels2headings(
         met_renderer::LagrangianRender, pixel_coords::AbstractArray;
-        time_final = 1000
+        kwargs...
     )
 
-    (;position, cam_matrix, lagf, metf) = met_renderer
-
-    pixel_coords = reshape(pixel_coords, (:,))
-
-    initial_headings = pixel_coord_to_heading.(pixel_coords; cam_matrix=cam_matrix)
-
-    rcamposes = Iterators.repeated(position, length(pixel_coords))
-    u0  = map(initial_ray_position, rcamposes)
-    du0 = map(initial_headings, u0) do initial_heading, cam_pos 
-        initial_ray_velocity(vcat(0, initial_heading), SA[1.0, 0, 0, 0], metf(cam_pos))
-    end
-
-
-    function ode_func(vel, pos, _, _)
-        lagrangian_accel(lagf, vel, pos)
-    end
-
-    function prob_func(prob, i, _)
-        remake(prob, u0 = ArrayPartition(du0[i], u0[i]))
-    end
-
-    prob = SecondOrderODEProblem(ode_func, nothing, nothing, (zero(time_final), time_final))
-    eprob = EnsembleProblem(prob, prob_func=prob_func)
-
-    sol = solve(
-                eprob, DPRKN4(), EnsembleThreads(),
-                save_on = false, 
-                callback=trace_ode_termination_cb(), 
-                trajectories = length(u0)
-               )
-
-    return map(sol) do sol
-        sol.u[end].x[1]
+    ThreadsX.map(vec(pixel_coords)) do pixel
+        render_pixel2heading(met_renderer, pixel; kwargs...)
     end
 end
 
