@@ -5,6 +5,7 @@ const CLI_HELP = """
 Usage: grtrace OUTPUT.png [options]
 
   --background PATH     Equirectangular sky image (default: checkerboard)
+  --backend NAME        cpu (default), or gpu (Intel; all named metrics)
   --metric NAME|EXPR    Named metric (default: minkowski) or a line element
                         Names: $(join(NAMED_METRICS, ", "))
   --coords T,X,Y,Z      Custom metric coordinate names in chart order, time first
@@ -31,7 +32,7 @@ function cli_options(args)
         if startswith(arg, "--")
             parts = split(arg, '='; limit=2)
             key = first(parts)
-            key in ("--background", "--metric", "--position", "--direction",
+            key in ("--background", "--backend", "--metric", "--position", "--direction",
                     "--size", "--rs", "--re", "--a", "--coords", "--chart", "--mass",
                     "--charge", "--separation", "--radius") || throw(ArgumentError("unknown option $key"))
             haskey(options, key) && throw(ArgumentError("duplicate option $key"))
@@ -69,7 +70,7 @@ function cli_vector(value, option)
     return SVector{3}(map(x -> cli_number(x, option), xyz))
 end
 
-function cli_metric(options)
+function cli_metric(options; device=false)
     name = get(options, "--metric", "minkowski")
     for (key, applicable) in (("--rs", ("schwarzschild", "soft-lump")),
                               ("--re", ("kerr",)), ("--a", ("kerr",)),
@@ -90,19 +91,23 @@ function cli_metric(options)
     elseif haskey(options, "--chart")
         throw(ArgumentError("--chart requires a custom line element with --coords"))
     elseif name == "minkowski"
+        device && return 0f0
         return minkowski_cart, nothing
     elseif name in ("schwarzschild", "soft-lump")
         rs = cli_number(get(options, "--rs", "1"), "--rs")
         rs > 0 || throw(ArgumentError("--rs must be positive"))
         if name == "schwarzschild"
+            device && return Float32(rs)
             return x -> schwarzschild_metric_iso_cart(x; rs), x -> norm(x[SA[2,3,4]]) - 1.001rs
         end
+        device && return (; kind=Val(:soft), scale=Float32(rs))
         return x -> soft_lump_metric_iso_cart(x; rs), nothing
     elseif name == "kerr"
         re = cli_number(get(options, "--re", "1"), "--re")
         a = cli_number(get(options, "--a", "0"), "--a")
         re > 0 && abs(a) <= re/2 || throw(ArgumentError("Kerr requires re > 0 and |a| <= re/2"))
         horizon = re/2 + sqrt((re/2 - a) * (re/2 + a))
+        device && return (; kind=Val(:kerr), re=Float32(re), a=Float32(a), cutoff=Float32(1.001horizon))
         return x -> kerr_metric_pseudo_cart(x; re, a), x -> kerr_radius(x, a) - 1.001horizon
     elseif name in ("reissner-nordstrom", "binary-black-hole", "constant-density-star")
         mass = cli_number(get(options, "--mass", "1"), "--mass")
@@ -111,17 +116,20 @@ function cli_metric(options)
             charge = cli_number(get(options, "--charge", string(0.8mass)), "--charge")
             abs(charge) <= mass || throw(ArgumentError("--charge must satisfy |Q| <= M"))
             horizon = mass + sqrt((mass - charge)*(mass + charge))
+            device && return (; kind=Val(:charged), mass=Float32(mass), charge=Float32(charge), cutoff=Float32(1.001horizon))
             return x -> reissner_nordstrom_cart(x; mass, charge), x -> norm(x[SA[2,3,4]]) - 1.001horizon
         elseif name == "binary-black-hole"
             separation = cli_number(get(options, "--separation", string(6mass)), "--separation")
             separation > 0 || throw(ArgumentError("--separation must be positive"))
             # Extremal horizons are coordinate points. Keep the two numerical cutoffs disjoint.
             cutoff = min(0.01mass, separation/4)
+            device && return (; kind=Val(:binary), mass=Float32(mass), offset=Float32(separation/2), cutoff=Float32(cutoff))
             return x -> majumdar_papapetrou_cart(x; mass, separation),
                    x -> minimum(binary_distances(x, separation)) - cutoff
         end
         radius = cli_number(get(options, "--radius", string(4mass)), "--radius")
         radius > 9mass/4 || throw(ArgumentError("--radius must exceed 9M/4 for finite central pressure"))
+        device && return (; kind=Val(:star), mass=Float32(mass), radius=Float32(radius))
         return x -> constant_density_star_cart(x; mass, radius), nothing
     end
     throw(ArgumentError("unknown metric $name; for a line element supply --coords"))
@@ -140,6 +148,11 @@ function main(args)
         direction = cli_vector(get(options, "--direction", "1,0,0"), "--direction")
         !iszero(direction) || throw(ArgumentError("--direction must be nonzero"))
         metric, capture_surface = cli_metric(options)
+        backend = get(options, "--backend", "cpu")
+        backend in ("cpu", "gpu") || throw(ArgumentError("--backend must be cpu or gpu"))
+        name = get(options, "--metric", "minkowski")
+        backend == "gpu" && name ∉ NAMED_METRICS &&
+            throw(ArgumentError("custom line elements require --backend cpu"))
         event = initial_ray_position(position)
         if !isnothing(capture_surface) && capture_surface(event) <= 0
             throw(ArgumentError("--position must be outside the capture surface"))
@@ -155,7 +168,11 @@ function main(args)
         end
         sky isa AbstractMatrix && !isempty(sky) || throw(ArgumentError("expected a nonempty 2D sky image"))
         camera = LagrangianRender(metric, direction, position)
-        image = render_sky(camera, n; sky_image=sky, capture_surface)
+        image = if backend == "gpu"
+            render_gpu(camera, n, sky, cli_metric(options; device=true))
+        else
+            render_sky(camera, n; sky_image=sky, capture_surface)
+        end
         save(output, image)
         return 0
     catch err

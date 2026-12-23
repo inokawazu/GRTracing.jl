@@ -6,11 +6,26 @@ work in spatial dimensions of 3D and 2D.
 
 ## Command-line app
 
-With a Julia installation that supports `Pkg.Apps` (Julia 1.12 or newer),
-run this from the checkout:
+`grtrace` is packaged as a [Julia app](https://pkgdocs.julialang.org/dev/apps/):
+the `@main` entry point lives in `src/GRTracing.jl` and the executable is
+declared in the `[apps]` section of `Project.toml`. Installing an app needs a
+Julia whose Pkg supports `Pkg.Apps` (Julia 1.12 or newer).
+
+From a checkout:
 
 ```sh
 julia --startup-file=no -e 'using Pkg; Pkg.Apps.develop(path=pwd())'
+```
+
+or, once the package is published or hosted, without a checkout:
+
+```sh
+julia --startup-file=no -e 'using Pkg; Pkg.Apps.add(url="https://github.com/.../GRTracing.jl")'
+```
+
+The executable lands in `~/.julia/bin`; add it to `PATH`:
+
+```sh
 export PATH="$HOME/.julia/bin:$PATH"
 ```
 
@@ -26,11 +41,82 @@ grtrace spherical.png --chart spherical --coords=t,r,theta,phi \
 grtrace --help
 ```
 
+App lifecycle follows the Pkg apps API: `Pkg.Apps.status()` lists installed
+apps and their Julia, `Pkg.Apps.update()` refreshes them, and
+`Pkg.Apps.rm("grtrace")` uninstalls. The app runs with the Julia that
+installed it; point all apps at a different Julia with `JULIA_APPS_JULIA_CMD`.
+The launcher starts Julia with the app's default flags
+(`--threads=auto --optimize=2`); pass extra Julia flags before a `--`
+separator, app arguments after it:
+
+```sh
+grtrace --threads=2 --check-bounds=yes -- flat.png --size 128
+```
+
+To try the CLI without installing, run the entry point directly:
+
+```sh
+julia --project=. -m GRTracing flat.png
+```
+
+`grtrace` exits with status 0 on success and 1 on a usage or render error.
+
+## Flying through spacetime
+
+The package also provides `grfly`, an interactive explorer built on raylib
+(through the `Raylib_jll` binary; the registered Raylib.jl wrapper's CEnum
+requirements conflict with this package's oneAPI dependency). The same
+installation step installs both executables:
+
+```sh
+grfly                              # drift through flat space
+grfly --metric schwarzschild --rs 1
+grfly --metric kerr --re 2 --a 0.5
+grfly --metric binary-black-hole --separation 6
+grfly --metric constant-density-star --radius 3
+grfly --backend cpu --size 48      # machines without an Intel GPU
+```
+
+Look with the mouse or the arrow keys, move with W/A/S/D, move
+vertically with Space and Left-Shift, and change speed with the mouse
+wheel or `-`/`=`. `[` and `]` change the render resolution. Esc releases
+the mouse; Esc again or the window button quits.
+
+The default sky is a colored navigation grid — hue encodes longitude and
+brightness stripes encode latitude — so the black shadow of a hole and
+the lensing swirl around it stand out. Pass `--background image.png`
+for an equirectangular sky texture instead. The view is ray-traced through the same GPU kernels as
+`grtrace --backend gpu` every frame (the CPU backend uses the Float32
+Hamiltonian tracer on all threads and runs at a lower default resolution).
+Hovering is blocked where a stationary observer cannot exist — inside
+horizons and ergospheres — and fast moves are substepped so they cannot
+jump across one. Motion between frames is treated in coordinate space, so
+this is a sightseeing toy, not an orbit integrator.
+
 The default render is a 64×64 view of an in-memory checkerboard in Minkowski
 space. Supply an equirectangular sky texture with `--background`. All
 built-in metrics use Cartesian camera coordinates at time zero; `--direction`
 is a vector, not a look-at point. Schwarzschild and Kerr renders use a capture
 surface just outside the horizon.
+
+### Intel GPU rendering
+
+```sh
+grtrace shadow.png --backend gpu --metric schwarzschild --rs 1 --size 512
+```
+
+`--backend gpu` uses oneAPI (Intel Level Zero) for every named metric:
+`minkowski` and `schwarzschild` use a dedicated optical-metric kernel,
+while `kerr`, `soft-lump`, `reissner-nordstrom`, `binary-black-hole`, and
+`constant-density-star` evolve the canonical Hamiltonian flow with analytic
+metric gradients. It traces one ray per GPU work item in single precision;
+camera setup, sky sampling, and PNG I/O stay on the CPU. Custom line elements
+require `--backend cpu`, the default. An explicit GPU request
+reports an error if the device is unavailable. The first GPU render
+also includes Julia and device-kernel compilation. Rays winding chaotically
+near a photon orbit may land on a different sky texel than the CPU result.
+To run the CPU-reference comparisons on an actual device, use
+`GRTRACING_TEST_GPU=1 julia --project=. test/runtests.jl`.
 
 Three other named metrics use geometric units (`G=c=1`):
 

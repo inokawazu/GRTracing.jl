@@ -1,5 +1,8 @@
 using Test, StaticArrays, LinearAlgebra
+using Colors: Gray, RGB
 import GRTracing as GR
+include("gpu.jl")
+include("explorer.jl")
 
 @testset "Named lens metrics" begin
     p = SA[0.,5.,0.,0.]

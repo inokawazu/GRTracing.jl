@@ -72,6 +72,13 @@ end
 render_pixel2heading(renderer::LagrangianRender, pixel; kwargs...) =
     trace_pixel(renderer, pixel; kwargs...).heading
 
+function sample_sky(sky, heading)
+    u, v = sphere_to_uv(cart_to_sphere(heading))
+    i = min(floor(Int, v * size(sky, 1)) + 1, size(sky, 1))
+    j = min(floor(Int, u * size(sky, 2)) + 1, size(sky, 2))
+    return sky[i, j]
+end
+
 function render_sky(mrend::LagrangianRender, view_size::Integer; sky_image = load_test_image("test_sky_1.png"), kwargs...)
     us = view_size == 1 ? (0.5:1.0:0.5) : range(0.0, 1.0, length=view_size)
     vs = us
@@ -84,11 +91,7 @@ function render_sky(mrend::LagrangianRender, view_size::Integer; sky_image = loa
             return black
         end
 
-        (u, v) = (sphere_to_uv∘cart_to_sphere)(ray.heading[2:end])
-        
-        i = min(floor(Int, v * size(sky_image, 1)) + 1, size(sky_image, 1))
-        j = min(floor(Int, u * size(sky_image, 2)) + 1, size(sky_image, 2))
-        sky_image[i, j]
+        sample_sky(sky_image, ray.heading[2:end])
     end
 end
 

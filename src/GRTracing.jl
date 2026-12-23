@@ -16,9 +16,11 @@ include("metric_accel.jl")
 include("direction_setting.jl")
 include("coordinate_change.jl")
 include("rendering.jl")
+include("gpu.jl")
 include("tests.jl")
 include("line_element.jl")
 include("cli.jl")
+include("explorer.jl")
 
 # Keep the library usable on Julia 1.10, before the app entry-point macro.
 @static if VERSION >= v"1.11"
