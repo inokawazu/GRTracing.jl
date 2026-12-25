@@ -11,16 +11,11 @@ the `@main` entry point lives in `src/GRTracing.jl` and the executable is
 declared in the `[apps]` section of `Project.toml`. Installing an app needs a
 Julia whose Pkg supports `Pkg.Apps` (Julia 1.12 or newer).
 
-From a checkout:
+
+To install the packages you can run
 
 ```sh
-julia --startup-file=no -e 'using Pkg; Pkg.Apps.develop(path=pwd())'
-```
-
-or, once the package is published or hosted, without a checkout:
-
-```sh
-julia --startup-file=no -e 'using Pkg; Pkg.Apps.add(url="https://github.com/.../GRTracing.jl")'
+julia --startup-file=no -e 'using Pkg; Pkg.Apps.add(url="https://github.com/inokawazu/GRTracing.jl")'
 ```
 
 The executable lands in `~/.julia/bin`; add it to `PATH`:
