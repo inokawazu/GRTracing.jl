@@ -1,3 +1,30 @@
+using Raylib_jll
+
+@testset "grfly raylib key constants" begin
+    # grfly binds raylib by hand (Raylib.jl needs CEnum 0.4, which conflicts
+    # with oneAPI), so its KEY_* values are pinned in src/explorer.jl. Check
+    # every one of them against the raylib.h header shipped in Raylib_jl,
+    # the same raylib binary grfly links against.
+    header = joinpath(Raylib_jll.artifact_dir, "include", "raylib.h")
+    @test isfile(header)
+    values = Dict{String,Int}()
+    for line in eachline(header)
+        m = match(r"^\s*(KEY_[A-Z_0-9]+)\s*=\s*(\d+)", line)
+        m === nothing && continue
+        haskey(values, m[1]) || (values[m[1]] = parse(Int, m[2]))
+    end
+    pinned = ("KEY_NULL", "KEY_A", "KEY_D", "KEY_S", "KEY_W", "KEY_SPACE",
+              "KEY_MINUS", "KEY_EQUAL", "KEY_LEFT_BRACKET", "KEY_RIGHT_BRACKET",
+              "KEY_ESCAPE", "KEY_LEFT_SHIFT",
+              "KEY_LEFT", "KEY_RIGHT", "KEY_DOWN", "KEY_UP")
+    for name in pinned
+        @test haskey(values, name)
+        @test getproperty(GR.Explorer, Symbol(name)) == values[name]
+    end
+    # No copy-paste slips between neighboring constants.
+    @test length(unique(getproperty(GR.Explorer, Symbol(n)) for n in pinned)) == length(pinned)
+end
+
 @testset "grfly options" begin
     @test GR.Explorer.explorer_options(String[]) == Dict{String,String}()
     @test GR.Explorer.explorer_options(["--size=64"])["--size"] == "64"
