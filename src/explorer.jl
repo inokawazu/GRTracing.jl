@@ -1,14 +1,17 @@
 # Interactive spacetime explorer — the `grfly` app (see [apps] in Project.toml).
 # Renders the view through the GRTracing GPU/CPU tracers every frame and lets
-# the user fly through any named metric with raylib. Uses Raylib_jll (the
-# official raylib binary) with a minimal C binding: the registered Raylib.jl
-# wrapper requires CEnum 0.4, which conflicts with this package's oneAPI
-# dependency.
+# the user fly through any named metric with raylib, used through the
+# registered Raylib.jl wrapper (whose compat pins the raylib binary to 4.0
+# and oneAPI to 2.9). Raylib key codes are layout POSITIONS, not characters:
+# on a JIS (Japanese) keyboard grfly's "[" and "]" controls are the keys
+# labelled "@" and "[" respectively.
 
 module Explorer
 
 import ..GRTracing as GRT
-using Raylib_jll
+using Raylib
+using Raylib.Binding
+using Raylib: raycolor
 using StaticArrays: SVector, SA
 using LinearAlgebra
 using ThreadsX
@@ -17,64 +20,13 @@ using Colors: RGB, HSV
 round2(x) = round(x; digits = 2)
 round3(x) = round(x; sigdigits = 3)
 
-const libraylib = Raylib_jll.libraylib
-
-# --- raylib 6.0 C API slice (the core API has been stable for years) ---
-
-struct RLImage data::Ptr{Cvoid}; width::Cint; height::Cint; mipmaps::Cint; format::Cint end
-struct RLTexture id::Cuint; width::Cint; height::Cint; mipmaps::Cint; format::Cint end
-struct RLColor r::UInt8; g::UInt8; b::UInt8; a::UInt8 end
-struct RLRectangle x::Cfloat; y::Cfloat; width::Cfloat; height::Cfloat end
-struct RLVector2 x::Cfloat; y::Cfloat end
-
-init_window(w, h, title) =
-    ccall((:InitWindow, libraylib), Cvoid, (Cint, Cint, Cstring), w, h, title)
-close_window() = ccall((:CloseWindow, libraylib), Cvoid, ())
-window_should_close() = ccall((:WindowShouldClose, libraylib), Bool, ())
-set_target_fps(fps) = ccall((:SetTargetFPS, libraylib), Cvoid, (Cint,), fps)
-set_exit_key(key) = ccall((:SetExitKey, libraylib), Cvoid, (Cint,), key)
-begin_drawing() = ccall((:BeginDrawing, libraylib), Cvoid, ())
-end_drawing() = ccall((:EndDrawing, libraylib), Cvoid, ())
-clear_background(c) = ccall((:ClearBackground, libraylib), Cvoid, (RLColor,), c)
-draw_text(text, x, y, size, c) =
-    ccall((:DrawText, libraylib), Cvoid, (Cstring, Cint, Cint, Cint, RLColor), text, x, y, size, c)
-draw_texture_pro(tex, source, dest, tint) =
-    ccall((:DrawTexturePro, libraylib), Cvoid,
-          (RLTexture, RLRectangle, RLRectangle, RLVector2, Cfloat, RLColor),
-          tex, source, dest, RLVector2(0f0, 0f0), 0f0, tint)
-update_texture(tex, pixels) =
-    ccall((:UpdateTexture, libraylib), Cvoid, (RLTexture, Ptr{Cvoid}), tex, pixels)
-gen_image_color(w, h, c) =
-    ccall((:GenImageColor, libraylib), RLImage, (Cint, Cint, RLColor), w, h, c)
-load_texture_from_image(img) =
-    ccall((:LoadTextureFromImage, libraylib), RLTexture, (RLImage,), img)
-unload_image(img) = ccall((:UnloadImage, libraylib), Cvoid, (RLImage,), img)
-unload_texture(tex) = ccall((:UnloadTexture, libraylib), Cvoid, (RLTexture,), tex)
-set_texture_filter(tex, filter) =
-    ccall((:SetTextureFilter, libraylib), Cvoid, (RLTexture, Cint), tex, filter)
-get_frame_time() = ccall((:GetFrameTime, libraylib), Cfloat, ())
-get_fps() = ccall((:GetFPS, libraylib), Cint, ())
-get_screen_width() = ccall((:GetScreenWidth, libraylib), Cint, ())
-get_screen_height() = ccall((:GetScreenHeight, libraylib), Cint, ())
-is_key_down(key) = ccall((:IsKeyDown, libraylib), Bool, (Cint,), key)
-is_key_pressed(key) = ccall((:IsKeyPressed, libraylib), Bool, (Cint,), key)
-is_mouse_button_pressed(button) =
-    ccall((:IsMouseButtonPressed, libraylib), Bool, (Cint,), button)
-get_mouse_delta() = ccall((:GetMouseDelta, libraylib), RLVector2, ())
-get_mouse_wheel_move() = ccall((:GetMouseWheelMove, libraylib), Cfloat, ())
-disable_cursor() = ccall((:DisableCursor, libraylib), Cvoid, ())
-enable_cursor() = ccall((:EnableCursor, libraylib), Cvoid, ())
-is_cursor_hidden() = ccall((:IsCursorHidden, libraylib), Bool, ())
-
-const KEY_NULL, KEY_A, KEY_D, KEY_MINUS, KEY_EQUAL = 0, 65, 68, 45, 61
-const KEY_ESCAPE, KEY_LEFT_BRACKET, KEY_RIGHT_BRACKET, KEY_S, KEY_SPACE = 256, 91, 93, 83, 32
-const KEY_W, KEY_LEFT_SHIFT = 87, 340
-const KEY_LEFT, KEY_RIGHT, KEY_DOWN, KEY_UP = 263, 262, 264, 265
-const MOUSE_BUTTON_LEFT, TEXTURE_FILTER_POINT = 0, 0
-
 const MOUSE_SENSITIVITY = 0.0025   # radians per pixel
 const ARROW_TURN_RATE = 1.5         # radians per second
 const PITCH_LIMIT = 1.5533          # just under 90 degrees
+
+const HUD_TEXT = raycolor(235, 235, 235, 255)
+const CLEAR_BLACK = raycolor(0, 0, 0, 255)
+const TINT_WHITE = raycolor(255, 255, 255, 255)
 
 # --- command line ---
 
@@ -88,7 +40,10 @@ Usage: grfly [options]
 Fly through a named spacetime. Look with the mouse or the arrow keys,
 move with W/A/S/D, move vertically with Space/Left-Shift, change speed
 with the mouse wheel or -/=. Change render resolution with [ and ].
-Esc releases the mouse; Esc again or the window button quits. Hovering
+Raylib key codes are layout positions, not characters: on a JIS
+(Japanese) keyboard the [ and ] controls are the keys labelled @
+and [. Esc releases the mouse; Esc again or the window button quits.
+Hovering
 is blocked where a stationary observer cannot exist (horizons and
 ergospheres); motion is treated in coordinate space.
 
@@ -289,15 +244,15 @@ end
 # --- window loop ---
 
 function make_texture(width, height)
-    image = gen_image_color(width, height, RLColor(0, 0, 0, 255))
-    texture = load_texture_from_image(image)
-    unload_image(image)
-    set_texture_filter(texture, TEXTURE_FILTER_POINT)
+    image = GenImageColor(width, height, raycolor(0, 0, 0, 255))
+    texture = LoadTextureFromImage(image)
+    UnloadImage(image)
+    SetTextureFilter(texture, Int(TEXTURE_FILTER_POINT))
     return texture
 end
 
 function hud_line(y, text)
-    draw_text(text, 12, y, 20, RLColor(235, 235, 235, 255))
+    DrawText(text, 12, y, 20, HUD_TEXT)
 end
 
 function run_window(flight, name, metric, model, sky, hazard;
@@ -307,37 +262,37 @@ function run_window(flight, name, metric, model, sky, hazard;
                  16, fov, metric, model, sky; backend)
     window_open = false
     try
-        init_window(window..., "grfly — GRTracing explorer")
+        InitWindow(window..., "grfly — GRTracing explorer")
         window_open = true
-        set_target_fps(60)
-        set_exit_key(KEY_NULL)
-        disable_cursor()
+        SetTargetFPS(60)
+        SetExitKey(Int(KEY_NULL))
+        DisableCursor()
         width = flight.render_width
         height = render_height(width)
         texture = make_texture(width, height)
         frame = 0
         blocked = false
-        while !window_should_close()
-            dt = Float64(get_frame_time())
-            if is_cursor_hidden()
-                delta = get_mouse_delta()
+        while !WindowShouldClose()
+            dt = Float64(GetFrameTime())
+            if IsCursorHidden()
+                delta = GetMouseDelta()
                 dyaw, dpitch = mouse_look_angles(Float64(delta.x), Float64(delta.y))
                 apply_look_angles!(flight, dyaw, dpitch)
-            elseif is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-                disable_cursor()
+            elseif IsMouseButtonPressed(Int(MOUSE_BUTTON_LEFT))
+                DisableCursor()
             end
-            apply_arrow_look!(flight, is_key_down(KEY_LEFT), is_key_down(KEY_RIGHT),
-                              is_key_down(KEY_UP), is_key_down(KEY_DOWN), dt)
-            is_key_pressed(KEY_ESCAPE) && (is_cursor_hidden() ? enable_cursor() : break)
-            wheel = get_mouse_wheel_move()
-            is_key_pressed(KEY_EQUAL) && (flight.speed = clamp(flight.speed*1.25, 1e-3, 1e4))
-            is_key_pressed(KEY_MINUS) && (flight.speed = clamp(flight.speed/1.25, 1e-3, 1e4))
+            apply_arrow_look!(flight, IsKeyDown(KEY_LEFT), IsKeyDown(KEY_RIGHT),
+                              IsKeyDown(KEY_UP), IsKeyDown(KEY_DOWN), dt)
+            IsKeyPressed(KEY_ESCAPE) && (IsCursorHidden() ? EnableCursor() : break)
+            wheel = GetMouseWheelMove()
+            IsKeyPressed(KEY_EQUAL) && (flight.speed = clamp(flight.speed*1.25, 1e-3, 1e4))
+            IsKeyPressed(KEY_MINUS) && (flight.speed = clamp(flight.speed/1.25, 1e-3, 1e4))
             wheel != 0 && (flight.speed = clamp(flight.speed*exp2(Float64(wheel)/2), 1e-3, 1e4))
-            if is_key_pressed(KEY_LEFT_BRACKET) || is_key_pressed(KEY_RIGHT_BRACKET)
+            if IsKeyPressed(KEY_LEFT_BRACKET) || IsKeyPressed(KEY_RIGHT_BRACKET)
                 flight.render_width = clamp(flight.render_width +
-                    (is_key_pressed(KEY_RIGHT_BRACKET) ? 32 : -32), 32, 512)
+                    (IsKeyPressed(KEY_RIGHT_BRACKET) ? 32 : -32), 32, 512)
                 if flight.render_width != width
-                    unload_texture(texture)
+                    UnloadTexture(texture)
                     width = flight.render_width
                     height = render_height(width)
                     texture = make_texture(width, height)
@@ -345,37 +300,37 @@ function run_window(flight, name, metric, model, sky, hazard;
             end
             basis = explorer_basis(flight_forward(flight))
             move = SA[0.0, 0.0, 0.0]
-            is_key_down(KEY_W) && (move += basis[1])
-            is_key_down(KEY_S) && (move -= basis[1])
-            is_key_down(KEY_D) && (move += basis[2])
-            is_key_down(KEY_A) && (move -= basis[2])
-            is_key_down(KEY_SPACE) && (move += SA[0.0, 0.0, 1.0])
-            is_key_down(KEY_LEFT_SHIFT) && (move -= SA[0.0, 0.0, 1.0])
+            IsKeyDown(KEY_W) && (move += basis[1])
+            IsKeyDown(KEY_S) && (move -= basis[1])
+            IsKeyDown(KEY_D) && (move += basis[2])
+            IsKeyDown(KEY_A) && (move -= basis[2])
+            IsKeyDown(KEY_SPACE) && (move += SA[0.0, 0.0, 1.0])
+            IsKeyDown(KEY_LEFT_SHIFT) && (move -= SA[0.0, 0.0, 1.0])
             previous = flight.position
             flight.position = step_position(flight.position, iszero(move) ? move : normalize(move),
                                              flight.speed, dt, hazard)
             blocked = !iszero(move) && flight.position == previous
             frame_render = render_frame(flight.position, basis, width, fov,
                                          metric, model, sky; backend)
-            update_texture(texture, pointer(frame_render.buffer))
-            begin_drawing()
-            clear_background(RLColor(0, 0, 0, 255))
-            draw_texture_pro(texture, RLRectangle(0, 0, width, height),
-                             RLRectangle(0, 0, get_screen_width(), get_screen_height()),
-                             RLColor(255, 255, 255, 255))
+            UpdateTexture(texture, Ptr{Nothing}(pointer(frame_render.buffer)))
+            BeginDrawing()
+            ClearBackground(CLEAR_BLACK)
+            DrawTexturePro(texture, RayRectangle(0, 0, width, height),
+                           RayRectangle(0, 0, GetScreenWidth(), GetScreenHeight()),
+                           SA[0f0, 0f0], 0f0, TINT_WHITE)
             hud_line(10, "grfly — $name ($backend backend)")
             position = flight.position
             hud_line(34, "position ($(round2(position[1])), $(round2(position[2])), $(round2(position[3])))   speed $(round3(flight.speed))")
-            hud_line(58, "$width×$height render   $(get_fps()) fps" *
+            hud_line(58, "$width×$height render   $(GetFPS()) fps" *
                          (blocked ? "   BLOCKED: cannot hover ahead" : ""))
             hud_line(82, "esc: release mouse · esc again: quit")
-            end_drawing()
+            EndDrawing()
             frame += 1
             frames_limit > 0 && frame >= frames_limit && break
         end
-        unload_texture(texture)
+        UnloadTexture(texture)
     finally
-        window_open && close_window()
+        window_open && CloseWindow()
     end
     return 0
 end

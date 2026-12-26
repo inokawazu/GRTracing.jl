@@ -59,8 +59,8 @@ julia --project=. -m GRTracing flat.png
 ## Flying through spacetime
 
 The package also provides `grfly`, an interactive explorer built on raylib
-(through the `Raylib_jll` binary; the registered Raylib.jl wrapper's CEnum
-requirements conflict with this package's oneAPI dependency). The same
+through the registered Raylib.jl wrapper (whose compat pins the raylib
+binary to 4.0 and oneAPI to 2.9). The same
 installation step installs both executables:
 
 ```sh
@@ -74,7 +74,11 @@ grfly --backend cpu --size 48      # machines without an Intel GPU
 
 Look with the mouse or the arrow keys, move with W/A/S/D, move
 vertically with Space and Left-Shift, and change speed with the mouse
-wheel or `-`/`=`. `[` and `]` change the render resolution. Esc releases
+wheel or `-`/`=`. `[` and `]` change the render resolution. Raylib key
+codes are layout positions, not characters: on a JIS (Japanese) keyboard
+the `[` and `]` controls are the keys labelled `@` and `[`. To identify
+what a physical key reports on any layout, run
+`julia --project examples/keycheck.jl`. Esc releases
 the mouse; Esc again or the window button quits.
 
 The default sky is a colored navigation grid — hue encodes longitude and
